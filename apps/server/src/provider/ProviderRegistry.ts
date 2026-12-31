@@ -43,6 +43,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
+import { discoverSharedSkills, withSharedSkills } from "./Drivers/SharedSkills.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import {
@@ -497,7 +498,13 @@ export const mergeProviderSnapshot = (
             nextProvider.slashCommands.length === 0
               ? previousProvider.slashCommands
               : nextProvider.slashCommands,
-          skills: nextProvider.skills.length === 0 ? previousProvider.skills : nextProvider.skills,
+          // A probe that listed none of its own keeps the previous ones beside the shared ones.
+          skills: nextProvider.skills.every((skill) => skill.external)
+            ? withSharedSkills(
+                previousProvider.skills.filter((skill) => !skill.external),
+                nextProvider.skills,
+              )
+            : nextProvider.skills,
         }
       : {}),
   };
@@ -582,6 +589,18 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const home = yield* HostProcess.HomeDirectory;
+    const addSharedSkills = (skills: ServerProvider["skills"], cwd: string | null) =>
+      discoverSharedSkills({ home, cwd }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.map((shared) =>
+          withSharedSkills(
+            skills.filter((skill) => !skill.external),
+            shared,
+          ),
+        ),
+      );
 
     const changesPubSub = yield* Effect.acquireRelease(
       PubSub.unbounded<ReadonlyArray<ServerProvider>>(),
@@ -852,7 +871,10 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       source: SnapshotSource,
     ) {
-      const providers = yield* upsertProviders([provider], { source });
+      const listed = provider.enabled
+        ? { ...provider, skills: [...(yield* addSharedSkills(provider.skills, null))] }
+        : provider;
+      const providers = yield* upsertProviders([listed], { source });
       yield* refreshCompatibility;
       return providers;
     });
@@ -1525,10 +1547,16 @@ export const layer = Layer.effect(
           )
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
-          scanBase,
-          scopedSnapshot,
-        })),
+        Effect.zipWith(
+          snapshotForCwd(scanCwd).pipe(
+            Effect.flatMap((snapshot) =>
+              addSharedSkills(snapshot.skills, scanCwd).pipe(
+                Effect.map((skills) => ({ ...snapshot, skills: [...skills] })),
+              ),
+            ),
+          ),
+          (scanBase, scopedSnapshot) => ({ scanBase, scopedSnapshot }),
+        ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(

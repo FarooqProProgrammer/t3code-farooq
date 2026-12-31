@@ -162,6 +162,8 @@ export const ServerProviderSkill = Schema.Struct({
   userInvocationOnly: Schema.optional(Schema.Boolean),
   /** Claude user-invocable:false: only agents can invoke; composers must hide the slash command. */
   userInvocable: Schema.optional(Schema.Boolean),
+  /** Read from a shared skill folder the provider does not load itself. */
+  external: Schema.optional(Schema.Boolean),
 });
 export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 

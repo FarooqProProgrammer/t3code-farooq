@@ -57,6 +57,22 @@ function decodedFilesystemBrowseErrorMessage(props: object): string | undefined 
   return typeof props.message === "string" ? props.message : undefined;
 }
 
+export const FilesystemPickFolderInput = Schema.Struct({
+  initialPath: Schema.optional(
+    NonBlankString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
+  ),
+});
+export type FilesystemPickFolderInput = typeof FilesystemPickFolderInput.Type;
+
+/** `path` is null when the dialog was cancelled. */
+export const FilesystemPickFolderResult = Schema.Struct({ path: Schema.NullOr(Schema.String) });
+export type FilesystemPickFolderResult = typeof FilesystemPickFolderResult.Type;
+
+export class FilesystemPickFolderError extends Schema.TaggedError<FilesystemPickFolderError>()(
+  "FilesystemPickFolderError",
+  { message: TrimmedNonEmptyString, cause: Schema.optional(Schema.Defect()) },
+) {}
+
 export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseError>()(
   "FilesystemBrowseError",
   {

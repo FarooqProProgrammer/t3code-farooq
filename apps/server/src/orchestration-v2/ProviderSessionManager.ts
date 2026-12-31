@@ -61,7 +61,9 @@ import {
 } from "../observability/Metrics.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { annotateTurnSkills } from "../provider/externalSkillMentions.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { isUnreachableFolder } from "../workspace/WorkspacePaths.ts";
@@ -773,6 +775,25 @@ export const layerWithOptions = (
         },
       );
       const layerScope = yield* Effect.scope;
+      // Optional so the orchestration core keeps running without the provider registry in tests.
+      const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+      // Reads the lists already scanned, so sending waits on no disk.
+      const withSkillFiles = <Input extends Parameters<typeof annotateTurnSkills>[0]>(
+        input: Input,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+      ) =>
+        Option.isNone(providerRegistry)
+          ? Effect.succeed(input)
+          : providerRegistry.value.getProviders.pipe(
+              Effect.map((providers) =>
+                annotateTurnSkills(
+                  input,
+                  providers,
+                  runtime.instanceId,
+                  runtime.providerSession.cwd,
+                ),
+              ),
+            );
       // Group signals stop providers before restart capture; drop post-signal events so recovery owns that state.
       const shutdownSignal = { received: false };
       const onShutdownSignal = () => {
@@ -3429,7 +3450,11 @@ export const layerWithOptions = (
             busyTurn(input, () =>
               prepareTextCache(input.message.attachments).pipe(
                 Effect.andThen(agentFeedbackMode),
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  withSkillFiles(input, runtime).pipe(
+                    Effect.flatMap((sent) => runtime.startTurn({ ...sent, agentFeedback })),
+                  ),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3498,7 +3523,11 @@ export const layerWithOptions = (
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(prepareTextCache(input.message.attachments)),
-              Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
+              Effect.andThen(
+                withSkillFiles(input, runtime).pipe(
+                  Effect.flatMap((sent) => runtime.steerTurn(sent).pipe(turnMetrics("steer"))),
+                ),
+              ),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>

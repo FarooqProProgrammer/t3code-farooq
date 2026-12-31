@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
+  isSameMachineRequest,
   isTailscalePeerRequest,
   resolveSessionCookieName,
 } from "./utils.ts";
@@ -149,5 +150,18 @@ describe("session cookie isolation", () => {
     expect(first).toMatch(/^t3_session_[a-f0-9]{12}$/);
     expect(second).toMatch(/^t3_session_[a-f0-9]{12}$/);
     expect(first).not.toBe(second);
+  });
+});
+
+describe("isSameMachineRequest", () => {
+  it.each([
+    { peer: "127.0.0.1", headers: {}, same: true },
+    { peer: "::1", headers: {}, same: true },
+    { peer: "192.168.1.5", headers: {}, same: false },
+    { peer: "127.0.0.1", headers: { "x-forwarded-for": "127.0.0.1" }, same: false },
+    { peer: "127.0.0.1", headers: { forwarded: "for=127.0.0.1" }, same: false },
+    { peer: "127.0.0.1", headers: { "cf-ray": "abc" }, same: false },
+  ])("$peer with $headers is this machine: $same", ({ peer, headers, same }) => {
+    expect(isSameMachineRequest({ headers, source: { remoteAddress: peer } } as never)).toBe(same);
   });
 });

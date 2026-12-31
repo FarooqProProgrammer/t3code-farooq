@@ -52,7 +52,11 @@ import {
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts/environment";
-import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t3tools/contracts/filesystem";
+import {
+  type FilesystemBrowseFailure,
+  FilesystemBrowseError,
+  FilesystemPickFolderError,
+} from "@t3tools/contracts/filesystem";
 import {
   GitCommandError,
   type GitActionProgressEvent,
@@ -365,7 +369,13 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
-import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
+import {
+  isDirectRouteRequest,
+  isSameMachineRequest,
+  isTailscalePeerRequest,
+} from "./auth/utils.ts";
+import * as ProcessRunner from "./processRunner.ts";
+import { pickFolder } from "./workspace/NativeFolderDialog.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -3443,6 +3453,8 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  /** The client runs on this computer, so it can see a dialog opened here. */
+  sameMachine = false,
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
@@ -3532,6 +3544,7 @@ const layerWsRpc = (
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
+        const processRunner = yield* ProcessRunner.make();
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
         const review = yield* ReviewService.ReviewService;
         const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
@@ -4812,6 +4825,17 @@ const layerWsRpc = (
             ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
+          [WS_METHODS.filesystemPickFolder]: (input) =>
+            sameMachine
+              ? pickFolder(input).pipe(
+                  Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+                  Effect.map((path) => ({ path })),
+                )
+              : Effect.fail(
+                  new FilesystemPickFolderError({
+                    message: "The folder dialog opens only for this computer.",
+                  }),
+                ),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
               Effect.mapError(
@@ -5181,6 +5205,7 @@ export interface WsConnectionContext {
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
   readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
+  readonly sameMachine?: boolean | undefined;
 }
 
 export const makeWsRoute = <E, R>(
@@ -5264,6 +5289,7 @@ export const makeWsRoute = <E, R>(
             }
           : undefined,
         middleware,
+        sameMachine: isSameMachineRequest(request),
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
         const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
@@ -5343,6 +5369,7 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
+                  connection.sameMachine,
                 ),
               ),
             ).pipe(

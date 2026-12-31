@@ -2652,6 +2652,23 @@ it.layer(
       }),
     );
 
+    it.effect("adds shared skills to a folder's skill list", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const skill = `${home}/.agents/skills/shared`;
+        yield* fs.makeDirectory(skill, { recursive: true });
+        yield* fs.writeFileString(`${skill}/SKILL.md`, "# Shared");
+        const h = yield* makeWorkspaceRescanHarness.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+
+        yield* h.seed("/workspace");
+
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["initial", "shared"]);
+      }),
+    );
+
     it.effect("scans a cwd whose folder came back while its fallback scan was running", () =>
       Effect.gen(function* () {
         const h = yield* makeWorkspaceRescanHarness;

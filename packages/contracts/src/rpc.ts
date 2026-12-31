@@ -114,6 +114,9 @@ import {
   FilesystemBrowseInput,
   FilesystemBrowseResult,
   FilesystemBrowseError,
+  FilesystemPickFolderInput,
+  FilesystemPickFolderResult,
+  FilesystemPickFolderError,
 } from "./filesystem.ts";
 import {
   WorkspaceFoldersError,
@@ -561,6 +564,7 @@ export const WS_METHODS = {
   shellOpenInEditor: "shell.openInEditor",
 
   filesystemBrowse: "filesystem.browse",
+  filesystemPickFolder: "filesystem.pickFolder",
   workspaceListFolders: "workspace.listFolders",
   workspaceScanFolders: "workspace.scanFolders",
   workspaceTaskFolder: "workspace.taskFolder",
@@ -1931,6 +1935,12 @@ const WsFilesystemGetMetadataRpc = Rpc.make(WS_METHODS.filesystemGetMetadata, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsFilesystemPickFolderRpc = Rpc.make(WS_METHODS.filesystemPickFolder, {
+  payload: FilesystemPickFolderInput,
+  success: FilesystemPickFolderResult,
+  error: Schema.Union([FilesystemPickFolderError, EnvironmentAuthorizationError]),
+});
+
 const WsFilesystemBrowseRpc = Rpc.make(WS_METHODS.filesystemBrowse, {
   payload: FilesystemBrowseInput,
   success: FilesystemBrowseResult,
@@ -2996,6 +3006,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
+  WsFilesystemPickFolderRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,
   WsWorkspaceTaskFolderRpc,

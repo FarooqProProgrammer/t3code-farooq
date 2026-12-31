@@ -293,6 +293,11 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       idleTtlMs: BROWSE_IDLE_TTL_MS,
       staleTimeMs: 0,
     }),
+    /** The folder dialog of the server's computer, for a browser running on it. */
+    pickFolder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:filesystem:pick-folder",
+      tag: WS_METHODS.filesystemPickFolder,
+    }),
     /** Repositories under a folder and in its `.code-workspace` file, read from disk each time. */
     scanFolders: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:scan-folders",
