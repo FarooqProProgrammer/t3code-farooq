@@ -136,6 +136,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
+import { isLoopbackHostname } from "../environments/primary/target";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -536,6 +537,9 @@ function OpenCommandPaletteDialog(props: {
   });
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const pickServerFolder = useAtomCommand(filesystemEnvironment.pickFolder, {
+    reportFailure: false,
+  });
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
@@ -3187,15 +3191,25 @@ function OpenCommandPaletteDialog(props: {
     browseEnvironmentIsDesktopLocal &&
     !(isWindowsPlatform(navigator.platform) && browseEnvironmentPlatform === "Linux") &&
     (browseEnvironmentId === primaryEnvironmentId || browseDesktopInstanceId !== null);
-  const canOpenProjectFromFileManager =
-    isBrowsing &&
-    browseEnvironmentId !== null &&
+  // A browser on the server's own Windows computer asks the server to open the folder dialog. The
+  // server refuses the request from any other machine.
+  const usesServerFolderDialog =
+    typeof window !== "undefined" &&
+    window.desktopBridge === undefined &&
+    isLoopbackHostname(window.location.hostname) &&
+    browseEnvironmentId === primaryEnvironmentId &&
+    isWindowsPlatform(browseEnvironmentPlatform);
+  const canOpenInDesktopFileManager =
+    typeof window !== "undefined" &&
+    window.desktopBridge !== undefined &&
     (workspaceFolder === null
       ? browseEnvironmentId === primaryEnvironmentId ||
         (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)
-      : workspaceCanUseFileManager) &&
-    typeof window !== "undefined" &&
-    window.desktopBridge !== undefined;
+      : workspaceCanUseFileManager);
+  const canOpenProjectFromFileManager =
+    isBrowsing &&
+    browseEnvironmentId !== null &&
+    (usesServerFolderDialog || canOpenInDesktopFileManager);
   const fileManagerInitialPath = canOpenProjectFromFileManager
     ? resolveFolderPickerInitialPath({
         browseDirectoryPath,
@@ -3436,8 +3450,11 @@ function OpenCommandPaletteDialog(props: {
     const closeProjectView = captureProjectViewClose();
     const paletteAtPick = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
+    // The server's dialog does not block this window, so its answer can arrive after the user left.
     const folderSelectionIsStale = () =>
-      (addProjectCloneFlow?.step === "confirm" || workspaceFolder !== null) &&
+      (usesServerFolderDialog ||
+        addProjectCloneFlow?.step === "confirm" ||
+        workspaceFolder !== null) &&
       (useCommandPaletteStore.getState() !== paletteAtPick ||
         cloneLookupGeneration.current !== flowGeneration);
 
@@ -3461,7 +3478,25 @@ function OpenCommandPaletteDialog(props: {
         ...(fileManagerInitialPath ? { initialPath: fileManagerInitialPath } : {}),
         ...(pickerTargetEnvironmentId ? { targetEnvironmentId: pickerTargetEnvironmentId } : {}),
       };
-      if (!folderSelectionIsStale()) {
+      if (usesServerFolderDialog) {
+        const picked = await pickServerFolder({
+          environmentId: browseEnvironmentId!,
+          input: fileManagerInitialPath ? { initialPath: fileManagerInitialPath } : {},
+        });
+        if (picked._tag === "Success") {
+          pickedPath = picked.value.path;
+        } else if (!isAtomCommandInterrupted(picked)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not choose a folder`,
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(picked), messages) ??
+                gt`An unexpected error occurred.`,
+            }),
+          );
+        }
+      } else if (!folderSelectionIsStale()) {
         pickedPath = await api.dialogs.pickFolder(
           Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined,
         );
@@ -3660,7 +3695,7 @@ function OpenCommandPaletteDialog(props: {
         void handleOpenProjectFromFileManager();
       }}
     >
-      {gt`Open in ${{ app: fileManagerName }}`}
+      {usesServerFolderDialog ? gt`Choose folder` : gt`Open in ${{ app: fileManagerName }}`}
     </CommandFooterAction>
   ) : isThreadSearchPending &&
     !isLinkedThreadSearch &&

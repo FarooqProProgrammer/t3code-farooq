@@ -11,6 +11,7 @@ import { act, render, stubGlobal } from "../../test/render";
 import { CommandPalette } from "./CommandPaletteHost";
 import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
+import { dispatchCommandPalette } from "../commandPaletteStore";
 import { DraftId } from "../composerDraftStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
@@ -32,6 +33,8 @@ const scopes = vi.hoisted(() => ({
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
+  os: "linux",
+  pickFolder: vi.fn(),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
   openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
   addProject:
@@ -51,6 +54,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.remoteProviders = [];
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
+  scopes.os = "linux";
+  scopes.pickFolder.mockReset();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
   scopes.openDraft.mockReset().mockResolvedValue(undefined);
   scopes.addProject.mockReset().mockResolvedValue({
@@ -107,7 +112,9 @@ vi.mock("../state/use-atom-command", () => ({
         ? scopes.addProject
         : command === projectEnvironment.moveThreadWorkspace
           ? scopes.moveWorkspace
-          : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+          : command === filesystemEnvironment.pickFolder
+            ? scopes.pickFolder
+            : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -124,7 +131,10 @@ vi.mock("../state/environments", async (original) => ({
         connection: { phase: "connected" },
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+          environment: {
+            platform: { os: scopes.os },
+            capabilities: { projectCloneTracking: true },
+          },
           settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
           providers: [],
@@ -350,4 +360,61 @@ it("starts a grouped project's thread on the checkout whose machine has a usable
 
   await vi.waitFor(() => expect(scopes.openDraft).toHaveBeenCalledOnce());
   expect(scopes.openDraft).toHaveBeenCalledWith(scopeProjectRef(usable.environmentId, usable.id));
+});
+
+it("offers the server's folder dialog to a browser on the same Windows computer", async () => {
+  setup();
+  scopes.os = "windows";
+  scopes.pickFolder.mockResolvedValue({ _tag: "Success", value: { path: "C:\\demo" } });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Choose folder" })).toBeVisible();
+  await act(async () =>
+    (page.getByRole("button", { name: "Choose folder" }).element() as HTMLButtonElement).click(),
+  );
+
+  await vi.waitFor(() =>
+    expect(scopes.addProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ workspaceRoot: "C:\\demo" }),
+      }),
+    ),
+  );
+});
+
+it("offers no folder dialog for a server that is not on Windows", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+
+  await expect.element(page.getByRole("combobox")).toBeVisible();
+  expect(page.getByRole("button", { name: "Choose folder" }).elements()).toHaveLength(0);
+});
+
+it.each([
+  ["the dialog is cancelled", null, false],
+  ["the palette was closed meanwhile", "C:\\demo", true],
+])("adds nothing when %s", async (_case, path, close) => {
+  setup();
+  scopes.os = "windows";
+  const picked = Promise.withResolvers<unknown>();
+  scopes.pickFolder.mockReturnValue(picked.promise);
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Choose folder" })).toBeVisible();
+  await act(async () =>
+    (page.getByRole("button", { name: "Choose folder" }).element() as HTMLButtonElement).click(),
+  );
+  await vi.waitFor(() => expect(scopes.pickFolder).toHaveBeenCalledOnce());
+
+  if (close) await act(() => dispatchCommandPalette({ _tag: "SetOpen", open: false }));
+  await act(async () => {
+    picked.resolve({ _tag: "Success", value: { path } });
+    await picked.promise;
+  });
+
+  expect(scopes.addProject).not.toHaveBeenCalled();
 });
