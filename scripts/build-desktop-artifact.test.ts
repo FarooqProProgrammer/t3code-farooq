@@ -12,10 +12,8 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
   buildDesktopBundles,
@@ -27,16 +25,11 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   pruneOnnxBindings,
-  renderMacPasskeyEntitlements,
-  resolveMacFileExclusions,
-  resolveMacWebAuthnEntitlements,
-  resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
   stageWindowsServerDist,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
-  validateMacPackagedPayload,
   validateWindowsPackagedPayload,
   verifyPackagedBundleIsSelfContained,
   WindowsPackagedPayloadValidationError,
@@ -178,30 +171,6 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   } as const;
 });
 
-const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function* (input: {
-  readonly serverEntrySource?: string;
-  readonly resourcesPath?: string;
-}) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
-  const sourceDir = path.join(tempDir, "app-source");
-  const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
-  yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
-  yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
-
-  const stageDistDir = path.join(tempDir, "dist");
-  const resourcesDir = path.join(
-    stageDistDir,
-    input.resourcesPath ?? "mac-arm64/T3 Code.app/Contents/Resources",
-  );
-  yield* fs.makeDirectory(resourcesDir, { recursive: true });
-  yield* Effect.promise(() =>
-    createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
-  );
-  return { stageDistDir } as const;
-});
-
 const elfHeader = (machine: number) => {
   const header = new Uint8Array(64);
   header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
@@ -319,32 +288,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it.effect("omits update feeds for pull request preview builds", () =>
     Effect.gen(function* () {
-      const preview = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33-pr.8182.1",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      const release = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+      const preview = yield* createBuildConfig("win", "nsis", "0.0.33-pr.8182.1", false, false, undefined);
+      const release = yield* createBuildConfig("win", "nsis", "0.0.33", false, false, undefined);
 
       const previewChannel = yield* createBuildConfig(
-        "mac",
-        "dmg",
+        "win",
+        "nsis",
         "0.0.41-preview.20260912.1589",
         false,
         false,
-        undefined,
         undefined,
       );
 
@@ -369,28 +321,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
-      const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
-        createBuildConfig(platform, target, "0.0.33", signed, false, undefined, undefined).pipe(
+      const fuses = (platform: "linux" | "win", target: string, signed: boolean) =>
+        createBuildConfig(platform, target, "0.0.33", signed, false, undefined).pipe(
           Effect.map((config) => config.electronFuses),
         );
 
       // The desktop app starts its server and the `t3` shim by running its own binary as Node.
       assert.deepEqual(yield* fuses("linux", "AppImage", false), {
         enableNodeCliInspectArguments: false,
-        resetAdHocDarwinSignature: false,
       });
       assert.deepEqual(yield* fuses("win", "nsis", false), {
         enableNodeCliInspectArguments: false,
-        resetAdHocDarwinSignature: false,
-      });
-      // Nothing signs an unsigned macOS build after the flip, so the flip re-signs it ad hoc.
-      assert.deepEqual(yield* fuses("mac", "dmg", false), {
-        enableNodeCliInspectArguments: false,
-        resetAdHocDarwinSignature: true,
-      });
-      assert.deepEqual(yield* fuses("mac", "dmg", true), {
-        enableNodeCliInspectArguments: false,
-        resetAdHocDarwinSignature: false,
       });
     }),
   );
@@ -398,7 +339,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect("names updatable AppImages without a version and apart per channel", () =>
     Effect.gen(function* () {
       const appImageName = (version: string) =>
-        createBuildConfig("linux", "AppImage", version, false, false, undefined, undefined).pipe(
+        createBuildConfig("linux", "AppImage", version, false, false, undefined).pipe(
           Effect.map((config) => (config.appImage as { artifactName: string }).artifactName),
         );
 
@@ -476,34 +417,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it("stages only the externals of both bundles in merged packages", () => {
     assert.deepStrictEqual(
       resolveMergedStageDependencies({
-        platform: "mac",
-        serverDependencies: {
-          "@cursor/sdk": "1.0.22",
-          "@anthropic-ai/claude-agent-sdk": "^0.3.170",
-          "@ff-labs/fff-node": "0.9.4",
-          "@opencode-ai/sdk": "^1.3.15",
-          "@pierre/diffs": "1.3.0",
-          "node-pty": "1.1.0",
-        },
-        desktopDependencies: {
-          "@napi-rs/keyring": "1.3.0",
-          "playwright-core": "1.60.0",
-        },
-        arch: "arm64",
-        fffNodeVersion: "0.9.4",
-      }),
-      {
-        "@cursor/sdk": "1.0.22",
-        "@ff-labs/fff-node": "0.9.4",
-        "node-pty": "1.1.0",
-        "@napi-rs/keyring": "1.3.0",
-        "playwright-core": "1.60.0",
-        "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
-      },
-    );
-
-    assert.deepStrictEqual(
-      resolveMergedStageDependencies({
         platform: "linux",
         serverDependencies: { "@ff-labs/fff-node": "0.9.4", "node-pty": "1.1.0", effect: "4.0.0" },
         desktopDependencies: { "@crowecawcaw/xa11y": "0.13.0" },
@@ -570,30 +483,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
     ),
   );
-
-  it("drops the other architecture's Darwin prebuilds from single-architecture Mac builds", () => {
-    const excludes = (arch: "arm64" | "x64" | "universal", file: string) =>
-      resolveMacFileExclusions(arch).some((glob) => NodePath.matchesGlob(file, glob.slice(1)));
-    const x64 = [
-      "node_modules/node-pty/prebuilds/darwin-x64/pty.node",
-      "node_modules/objc-js/prebuilds/darwin-x64/node.napi.node",
-    ];
-    const arm64 = [
-      "node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
-      "node_modules/objc-js/prebuilds/darwin-arm64/node.napi.armv8.node",
-    ];
-
-    for (const file of x64) {
-      assert.isTrue(excludes("arm64", file), file);
-      assert.isFalse(excludes("x64", file), file);
-      assert.isFalse(excludes("universal", file), file);
-    }
-    for (const file of arm64) {
-      assert.isTrue(excludes("x64", file), file);
-      assert.isFalse(excludes("arm64", file), file);
-      assert.isFalse(excludes("universal", file), file);
-    }
-  });
 
   it.effect("bundles the staged Windows dispatcher without changing its hard-linked source", () =>
     Effect.scoped(
@@ -904,189 +793,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("rejects a macOS app whose packaged server bundle cannot resolve", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makePackagedAppFixture({
-          serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
-        });
-        const error = yield* validateMacPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, BundleNotSelfContainedError);
-        assert.include(error.output, "t3code-deliberately-missing-package");
-      }),
-    ),
-  );
-
-  it.effect("never runs an untrusted macOS bundle", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const marker = path.join(yield* fs.makeTempDirectoryScoped(), "ran");
-        const fixture = yield* makePackagedAppFixture({
-          serverEntrySource: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "");\n`,
-        });
-        yield* validateMacPackagedPayload({ stageDistDir: fixture.stageDistDir });
-        assert.isFalse(yield* fs.exists(marker));
-      }),
-    ).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
-        ),
-      ),
-    ),
-  );
-
-  it.effect("packages the macOS preview's PR bundle as untrusted", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workflow = yield* fs.readFileString(
-        yield* path.fromFileUrl(
-          new URL("../.github/workflows/desktop-macos-preview-publish.yml", import.meta.url),
-        ),
-      );
-      const { jobs } = yield* Schema.decodeEffect(
-        fromYaml(
-          Schema.Struct({
-            jobs: Schema.Record(
-              Schema.String,
-              Schema.Struct({
-                uses: Schema.optional(Schema.String),
-                with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-              }),
-            ),
-          }),
-        ),
-      )(workflow);
-      const packaging = Object.values(jobs).filter(
-        (job) => job.uses === "./.github/workflows/release-desktop.yml",
-      );
-      assert.isNotEmpty(packaging);
-      for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
-    }),
-  );
-
-  it("derives macOS passkey signing configuration from the Clerk publishable key", () => {
-    const configuration = resolveMacPasskeySigningConfiguration({
-      T3CODE_APPLE_TEAM_ID: "abc1234567",
-      T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
-      T3CODE_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("example.clerk.accounts.dev$")}`,
-    });
-
-    assert.deepStrictEqual(configuration, {
-      appId: "com.t3tools.t3code",
-      teamId: "ABC1234567",
-      rpDomains: ["example.clerk.accounts.dev"],
-      provisioningProfilePath: "/tmp/t3code.provisionprofile",
-    });
-  });
-
-  it("normalizes explicit macOS passkey RP domains and renders required entitlements", () => {
-    const configuration = resolveMacPasskeySigningConfiguration({
-      T3CODE_APPLE_TEAM_ID: "ABC1234567",
-      T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
-      T3CODE_CLERK_PASSKEY_RP_DOMAINS:
-        " Clerk.Example.com,example.clerk.accounts.dev,clerk.example.com ",
-    });
-    const entitlements = renderMacPasskeyEntitlements(configuration, {
-      touchIdKeychainAccessGroup: undefined,
-      browserPasskeys: false,
-    });
-
-    assert.deepStrictEqual(configuration.rpDomains, [
-      "clerk.example.com",
-      "example.clerk.accounts.dev",
-    ]);
-    assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
-    assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
-    assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
-    assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
-    assert.match(
-      entitlements,
-      /<key>com\.apple\.security\.automation\.apple-events<\/key>\s*<true\/>/u,
-    );
-    assert.match(entitlements, /<key>com\.apple\.security\.device\.camera<\/key>\s*<true\/>/u);
-    assert.match(entitlements, /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/u);
-    assert.notInclude(entitlements, "keychain-access-groups");
-    assert.notInclude(entitlements, "com.apple.developer.web-browser.public-key-credential");
-  });
-
-  it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
-    const configuration = { appId: "com.t3tools.t3code", teamId: "ABC1234567" };
-    const profile = (entitlements: string, outside = "") =>
-      `0\x82\x1f\x9a\x06\t*\x86H<?xml version="1.0"?><plist version="1.0"><dict>${outside}<key>Entitlements</key><dict>${entitlements}</dict></dict></plist>\x00\x01`;
-    const teamWildcardGroups = `<key>keychain-access-groups</key>
-      <array>
-        <string>ABC1234567.*</string>
-        <string>com.apple.token</string>
-      </array>`;
-
-    assert.deepStrictEqual(resolveMacWebAuthnEntitlements(profile(""), configuration), {
-      touchIdKeychainAccessGroup: undefined,
-      browserPasskeys: false,
-    });
-    assert.deepStrictEqual(
-      resolveMacWebAuthnEntitlements(
-        profile("<key>keychain-access-groups</key><array><string>OTHERTEAM1.*</string></array>"),
-        configuration,
-      ),
-      { touchIdKeychainAccessGroup: undefined, browserPasskeys: false },
-    );
-    assert.deepStrictEqual(
-      resolveMacWebAuthnEntitlements(
-        profile(
-          `<!-- ${teamWildcardGroups}
-          <key>com.apple.developer.web-browser.public-key-credential</key><true/> -->
-          <key>com.apple.developer.web-browser.public-key-credential</key><false/>`,
-          teamWildcardGroups,
-        ),
-        configuration,
-      ),
-      { touchIdKeychainAccessGroup: undefined, browserPasskeys: false },
-    );
-    assert.deepStrictEqual(
-      resolveMacWebAuthnEntitlements(
-        profile(
-          `${teamWildcardGroups}
-          <key>com.apple.developer.web-browser.public-key-credential</key>
-          <true/>`,
-        ),
-        configuration,
-      ),
-      {
-        touchIdKeychainAccessGroup: "ABC1234567.com.t3tools.t3code.webauthn",
-        browserPasskeys: true,
-      },
-    );
-
-    const entitlements = renderMacPasskeyEntitlements(
-      { ...configuration, rpDomains: ["clerk.example.com"], provisioningProfilePath: "" },
-      resolveMacWebAuthnEntitlements(
-        profile(
-          `${teamWildcardGroups}<key>com.apple.developer.web-browser.public-key-credential</key><true/>`,
-        ),
-        configuration,
-      ),
-    );
-    assert.match(
-      entitlements,
-      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.com\.t3tools\.t3code\.webauthn<\/string>\s*<\/array>/u,
-    );
-    assert.match(
-      entitlements,
-      /<key>com\.apple\.developer\.web-browser\.public-key-credential<\/key>\s*<true\/>/u,
-    );
-  });
-
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {
       const signedWinConfig = (hostPlatform: string) =>
-        createBuildConfig("win", "nsis", "1.2.3", true, false, undefined, undefined).pipe(
+        createBuildConfig("win", "nsis", "1.2.3", true, false, undefined).pipe(
           Effect.map((config) => config.win as Record<string, unknown>),
           Effect.provideService(HostProcess.Platform, hostPlatform),
         );
@@ -1216,35 +926,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isFalse(
           yield* fs.exists(path.join(stageDir, "node_modules/onnxruntime-node/bin/napi-v6/darwin")),
         );
-      }),
-    ),
-  );
-
-  it.effect("keeps only the ONNX dylib the macOS binding loads", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const stageDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-onnx-dylib-" });
-        const machineDir = path.join(
-          stageDir,
-          "node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64",
-        );
-        yield* fs.makeDirectory(machineDir, { recursive: true });
-        for (const file of [
-          "onnxruntime_binding.node",
-          "libonnxruntime.1.dylib",
-          "libonnxruntime.1.31.1.dylib",
-        ]) {
-          yield* fs.writeFileString(path.join(machineDir, file), file);
-        }
-
-        yield* pruneOnnxBindings(stageDir, "mac", "arm64");
-
-        assert.deepStrictEqual((yield* fs.readDirectory(machineDir)).toSorted(), [
-          "libonnxruntime.1.dylib",
-          "onnxruntime_binding.node",
-        ]);
       }),
     ),
   );
