@@ -403,3 +403,27 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("ServerSettings.savedPrompts", () => {
+  const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+  const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+  const prompt = { id: "1", name: "Review", text: "Review the diff." };
+
+  it("defaults to empty and accepts prompts up to the limits", () => {
+    expect(decodeSettings({}).savedPrompts).toEqual([]);
+    const full = { id: "1", name: "n".repeat(60), text: "t".repeat(4000) };
+    expect(decodePatch({ savedPrompts: [full] }).savedPrompts).toEqual([full]);
+  });
+
+  it("rejects blank fields and anything over the limits", () => {
+    for (const savedPrompts of [
+      [{ ...prompt, name: "" }],
+      [{ ...prompt, text: "" }],
+      [{ ...prompt, name: "n".repeat(61) }],
+      [{ ...prompt, text: "t".repeat(4001) }],
+      Array.from({ length: 51 }, (_, index) => ({ ...prompt, id: String(index) })),
+    ]) {
+      expect(() => decodePatch({ savedPrompts })).toThrow();
+    }
+  });
+});

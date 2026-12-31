@@ -1657,6 +1657,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? selectedProviderSkills.filter(providerSkillHasFile)
         : selectedProviderSkills,
     selectedProviderSlashCommands,
+    savedPrompts: settings.savedPrompts,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
@@ -2844,6 +2845,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) clearComposerHighlight();
         return;
       }
+      return;
+    }
+    if (item.type === "saved-prompt") {
+      const applied = applyPromptReplacement(
+        trigger.rangeStart,
+        trigger.rangeEnd,
+        item.prompt.text,
+        { expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd) },
+      );
+      if (applied) clearComposerHighlight();
       return;
     }
     if (item.type === "provider-slash-command") {

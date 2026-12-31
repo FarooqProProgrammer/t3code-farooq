@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
+import type { SavedPrompt } from "@t3tools/contracts/settings";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
@@ -91,6 +92,7 @@ export function useComposerMenuItems({
   selectedProvider,
   selectedProviderSkills,
   selectedProviderSlashCommands,
+  savedPrompts,
   showSkillsInSlashMenu,
   workspaceSkillsScanning,
   questionAttachmentTarget,
@@ -114,6 +116,7 @@ export function useComposerMenuItems({
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
+  readonly savedPrompts: ReadonlyArray<SavedPrompt>;
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
@@ -385,8 +388,20 @@ export function useComposerMenuItems({
           item.command.name !== "fork" &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
+      const savedPromptItems = savedPrompts.map((prompt) => ({
+        id: `saved-prompt:${prompt.id}`,
+        type: "saved-prompt" as const,
+        prompt,
+        label: prompt.name,
+        description: prompt.text,
+      }));
       const slashCommandItems = slashCommandItemsForPromptPosition(
-        [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
+        [
+          ...builtInSlashCommandItems,
+          ...visibleProviderSlashCommandItems,
+          ...skillItems,
+          ...savedPromptItems,
+        ],
         slashCommandAtPromptStart,
       );
       return dedupeSlashMenuItems(searchSlashCommandItems(slashCommandItems, query));

@@ -1016,6 +1016,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("command menu dollar $ slash /")],
   },
   {
+    id: "saved-prompts",
+    title: msg("Saved prompts"),
+    to: "/settings/chat",
+    searchTerms: [msg("snippets templates reusable messages slash")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "composer-rich-text",
     title: msg("Rich text composer"),
     to: "/settings/chat",
@@ -1876,6 +1884,7 @@ const SETTINGS_SUBSECTIONS = {
       "send-shortcut",
       "resize-image-attachments",
       "skills-in-slash-menu",
+      "saved-prompts",
     ],
   },
   "file-links": { title: msg("File links"), rows: ["file-link-open-target"] },

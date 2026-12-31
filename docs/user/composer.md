@@ -25,6 +25,10 @@ Find queued messages below the conversation or above the mobile composer. **Edit
 
 After a stop or restart, choose **Resume** in an empty composer to release paused messages. Mobile queues offline and resumes uploads on reconnect.
 
+## Saved prompts
+
+Add messages you reuse in **Settings → Chat → Saved prompts**. Type `/` in the message box and pick one to insert its text, then edit or send it. The server stores them, so every device connected to it sees the same list. You can keep up to 50 prompts of 4,000 characters each.
+
 ## Prompt stash
 
 On web and desktop, `Cmd/Ctrl+S` stashes a draft after uploads finish. Press it in an empty composer to restore. Uploaded files require the original environment and expire after 24 hours. Choose **Attach again** if needed. Use Up and Down in an empty composer to recall sent prompts.

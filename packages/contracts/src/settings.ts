@@ -157,6 +157,18 @@ export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
 /** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
 export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 
+export const MAX_SAVED_PROMPTS = 50;
+export const MAX_SAVED_PROMPT_NAME_CHARS = 60;
+export const MAX_SAVED_PROMPT_TEXT_CHARS = 4000;
+/** A reusable message inserted from the composer's `/` menu. The limits keep settings payloads small. */
+export const SavedPrompt = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_SAVED_PROMPT_NAME_CHARS)),
+  text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_SAVED_PROMPT_TEXT_CHARS)),
+});
+export type SavedPrompt = typeof SavedPrompt.Type;
+export const SavedPrompts = Schema.Array(SavedPrompt).check(Schema.isMaxLength(MAX_SAVED_PROMPTS));
+
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
 export const GlassOpacity = Schema.Int.check(
@@ -1663,6 +1675,7 @@ export const ServerSettings = Schema.Struct({
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
+  savedPrompts: SavedPrompts.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** Clients hide threads with these tags while `hideTaggedThreads` is on. Bad entries drop alone, so a hand edit cannot reset settings. */
   hiddenThreadTags: Schema.Array(Schema.Unknown).pipe(
     Schema.decodeTo(
@@ -2459,6 +2472,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
+  savedPrompts: Schema.optionalKey(SavedPrompts),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),

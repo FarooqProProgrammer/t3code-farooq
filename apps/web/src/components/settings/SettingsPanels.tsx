@@ -75,6 +75,7 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
+import { SavedPromptsRow } from "./SavedPromptsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
@@ -1355,6 +1356,8 @@ export function ChatSettingsPanel() {
     },
     { value: "mod-enter", label: gt`${{ modifierLabel }} + Enter always` },
   ] as const;
+  const { scope } = useSettingsScope();
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
@@ -1481,6 +1484,7 @@ export function ChatSettingsPanel() {
             }
           />
         </AdvancedSettings>
+        {!isProjectScope ? <SavedPromptsRow /> : null}
       </SettingsSection>
 
       <SettingsSection id="follow-ups" title={gt`Follow-ups`}>
