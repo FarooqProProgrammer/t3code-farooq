@@ -6,9 +6,8 @@ import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import packageConfig from "./vite.package.config.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
-// Directories whose tests belong to a package's own test config. desktop also
-// owns the kde-snap-shot tests through its `include`.
-const TEST_CONFIG_PACKAGES = ["apps/desktop", "apps/server", "apps/web", "packages/client-runtime"];
+// Directories whose tests belong to a package's own test config.
+const TEST_CONFIG_PACKAGES = ["apps/server", "apps/web", "packages/client-runtime"];
 
 // `vp test run <file>` from the repo root hands each file to its package's
 // config. Other directories that load this config, such as apps/server, keep one
@@ -21,7 +20,6 @@ const ownedTestProjects = await (async () => {
   const files = isRepoRootTestRun ? await cliTestFiles() : undefined;
   if (!files) return undefined;
   const owner = (file: string) => {
-    if (file.startsWith("native/kde-snap-shot/")) return "apps/desktop";
     return TEST_CONFIG_PACKAGES.find((dir) => file.startsWith(`${dir}/`)) ?? "root";
   };
   return new Set(files.map(owner));
@@ -511,7 +509,7 @@ export default defineConfig({
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {
-        files: ["apps/web/src/**", "apps/desktop/src/**"],
+        files: ["apps/web/src/**"],
         // Users still pick their own project icon from the full Lucide set.
         excludeFiles: ["apps/web/src/projectIconOptions.ts"],
         rules: { "t3code/no-sparkles-icon": "error" },
@@ -529,7 +527,7 @@ export default defineConfig({
         rules: { "t3code/no-dom-test-environment": "error" },
       },
       {
-        files: ["packages/client-runtime/src/state/**", "apps/{web,desktop}/src/**"],
+        files: ["packages/client-runtime/src/state/**", "apps/web/src/**"],
         rules: { "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: false }] },
       },
       {

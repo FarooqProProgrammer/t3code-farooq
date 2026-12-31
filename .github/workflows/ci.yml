@@ -339,13 +339,6 @@ jobs:
           # Names the check just started in the background, which logs to $log_dir/$1.
           started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
 
-          # A check that can hang stops before the step timeout so its log still prints. These
-          # first two only read a built file, and knip does not see a script behind `timeout`.
-          (
-            node apps/desktop/scripts/verify-preload-bundle.mjs
-          ) > "$log_dir/preload" 2>&1 &
-          started preload "Verify preload bundle output"
-
           (
             node apps/web/scripts/verify-eager-chunks.ts
           ) > "$log_dir/eager-chunks" 2>&1 &
@@ -358,20 +351,7 @@ jobs:
           ) > "$log_dir/build-exe" 2>&1 &
           started build-exe "Build CLI single-executable"
 
-          # The release launch check, run unpackaged against the same old-state fixture, for
-          # startup and sidebar changes. Packaging and signing stay release-only.
-          if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
-            (
-              electron=$(node -p "require('./apps/desktop/node_modules/electron')")
-              timeout -k 10 4m xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" \
-                --app apps/desktop --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
-            ) > "$log_dir/desktop-launch" 2>&1 &
-            started desktop-launch "Open the seeded thread in the built desktop app"
-          fi
-
-          # Browser tests run source modules; this boots the production chunk graph. The desktop
-          # build already produced apps/web/dist, so it runs here instead of in Test Web, which
-          # gates the whole run.
+          # Browser tests run source modules; this boots the production chunk graph.
           if [ "$RUN_WEB_BOOT" != "false" ]; then
             (
               timeout -k 10 3m node apps/web/scripts/verify-built-boot.ts
